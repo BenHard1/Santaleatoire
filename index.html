@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Santaléatoire — le Secret Santa où même l'orga ne sait rien</title>
+  <meta name="description" content="Crée un Secret Santa entre amis ou collègues. Tirage au sort secret, envoyé par mail. Même l'organisateur ne sait pas qui a tiré qui.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦝</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&family=Comic+Neue:wght@700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a href="#/" class="logo"><span class="logo-emoji">🦝</span> Santa<span class="logo-accent">léatoire</span></a>
+    <nav>
+      <a href="#/" class="navlink">Créer</a>
+      <a href="#/retrouver" class="navlink">Retrouver mes liens</a>
+    </nav>
+  </header>
+
+  <main id="app" aria-live="polite"></main>
+
+  <footer class="footer">
+    <p>Fait avec amour par un raton laveur qui ne sait pas qui a tiré qui. <span class="footer-sub">Aucune pub, aucun mot de passe, aucun espion.</span></p>
+  </footer>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <div id="modal" class="modal" hidden></div>
+
+  <script src="config.js"></script>
+  <script src="memes.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
