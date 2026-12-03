@@ -52,7 +52,17 @@ create table if not exists private.assignments (
   receiver_id uuid not null references private.participants(id) on delete cascade
 );
 
+-- Exclusions : giver ne peut pas tomber sur receiver
+create table if not exists private.exclusions (
+  event_id    uuid not null references private.events(id) on delete cascade,
+  giver_id    uuid not null references private.participants(id) on delete cascade,
+  receiver_id uuid not null references private.participants(id) on delete cascade,
+  primary key (giver_id, receiver_id),
+  check (giver_id <> receiver_id)
+);
+
 alter table private.events       enable row level security;
+alter table private.exclusions   enable row level security;
 alter table private.participants enable row level security;
 alter table private.assignments  enable row level security;
 
@@ -315,7 +325,10 @@ begin
     'participants', coalesce((
       select jsonb_agg(jsonb_build_object('id', x.id, 'pseudo', x.pseudo, 'email', x.email,
                                           'has_wishlist', x.wishlist <> '', 'joined_at', x.created_at) order by x.created_at)
-        from private.participants x where x.event_id = e.id), '[]'::jsonb));
+        from private.participants x where x.event_id = e.id), '[]'::jsonb),
+    'exclusions', coalesce((
+      select jsonb_agg(jsonb_build_object('giver_id', x.giver_id, 'receiver_id', x.receiver_id))
+        from private.exclusions x where x.event_id = e.id), '[]'::jsonb));
 end $$;
 
 create or replace function public.update_event(
@@ -342,29 +355,100 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
+-- Exclusions (couples, etc.) gérées par l'orga
+create or replace function public.add_exclusion(p_admin_token text, p_giver uuid, p_receiver uuid, p_both boolean default true)
+returns jsonb language plpgsql security definer set search_path = private as $$
+declare e private.events := private.event_by_admin(p_admin_token);
+begin
+  if e.status <> 'open' then raise exception 'Le tirage a eu lieu, les exclusions sont figées'; end if;
+  if p_giver = p_receiver then raise exception 'Choisis deux personnes différentes'; end if;
+  if (select count(*) from private.participants where event_id = e.id and id in (p_giver, p_receiver)) <> 2 then
+    raise exception 'Participant introuvable dans cet événement';
+  end if;
+  insert into private.exclusions (event_id, giver_id, receiver_id) values (e.id, p_giver, p_receiver)
+  on conflict do nothing;
+  if p_both then
+    insert into private.exclusions (event_id, giver_id, receiver_id) values (e.id, p_receiver, p_giver)
+    on conflict do nothing;
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.remove_exclusion(p_admin_token text, p_giver uuid, p_receiver uuid, p_both boolean default true)
+returns jsonb language plpgsql security definer set search_path = private as $$
+declare e private.events := private.event_by_admin(p_admin_token);
+begin
+  if e.status <> 'open' then raise exception 'Le tirage a eu lieu, les exclusions sont figées'; end if;
+  delete from private.exclusions
+   where event_id = e.id
+     and ((giver_id = p_giver and receiver_id = p_receiver)
+       or (p_both and giver_id = p_receiver and receiver_id = p_giver));
+  return jsonb_build_object('ok', true);
+end $$;
+
 -- LE TIRAGE. Fait dans la base, jamais renvoyé à l'orga.
 create or replace function public.start_draw(p_admin_token text) returns jsonb
 language plpgsql security definer set search_path = private as $$
 declare
-  e   private.events := private.event_by_admin(p_admin_token);
-  ids uuid[];
-  n   int;
-  i   int;
+  e         private.events := private.event_by_admin(p_admin_token);
+  base      uuid[];
+  ids       uuid[];
+  givers    uuid[];
+  receivers uuid[];
+  v_ex      jsonb;
+  n         int;
+  i         int;
+  att       int;
+  ok        boolean := false;
 begin
   perform 1 from private.events where id = e.id for update;          -- verrou anti double-clic
   select * into e from private.events where id = e.id;
   if e.status <> 'open' then raise exception 'Le tirage a déjà été fait'; end if;
 
-  -- mélange aléatoire (générateur cryptographique), puis un seul grand cercle :
-  -- chacun offre au suivant -> personne ne se tire soi-même, pas de paires fermées.
-  select array_agg(id order by gen_random_uuid()) into ids
-    from private.participants where event_id = e.id;
-  n := coalesce(cardinality(ids), 0);
+  select array_agg(id order by created_at) into base from private.participants where event_id = e.id;
+  n := coalesce(cardinality(base), 0);
   if n < 3 then raise exception 'Il faut au moins 3 participants pour lancer le tirage (vous êtes %)', n; end if;
+
+  select coalesce(jsonb_object_agg(giver_id::text || '>' || receiver_id::text, true), '{}'::jsonb)
+    into v_ex from private.exclusions where event_id = e.id;
+
+  -- 1) Idéal : un seul grand cercle mélangé (chacun offre au suivant).
+  for att in 1..3000 loop
+    select array_agg(x order by gen_random_uuid()) into ids from unnest(base) x;
+    ok := true;
+    for i in 1..n loop
+      if v_ex ? (ids[i]::text || '>' || ids[(i % n) + 1]::text) then ok := false; exit; end if;
+    end loop;
+    if ok then
+      givers := ids;
+      receivers := ids[2:n] || ids[1];
+      exit;
+    end if;
+  end loop;
+
+  -- 2) Sinon : n'importe quelle permutation valide (plusieurs petits cercles possibles).
+  if not ok then
+    for att in 1..20000 loop
+      select array_agg(x order by gen_random_uuid()) into ids from unnest(base) x;
+      ok := true;
+      for i in 1..n loop
+        if base[i] = ids[i] or v_ex ? (base[i]::text || '>' || ids[i]::text) then ok := false; exit; end if;
+      end loop;
+      if ok then
+        givers := base;
+        receivers := ids;
+        exit;
+      end if;
+    end loop;
+  end if;
+
+  if not ok then
+    raise exception 'Impossible de trouver un tirage qui respecte toutes les exclusions. Retire-en quelques-unes.';
+  end if;
 
   for i in 1..n loop
     insert into private.assignments (event_id, giver_id, receiver_id)
-    values (e.id, ids[i], ids[(i % n) + 1]);
+    values (e.id, givers[i], receivers[i]);
   end loop;
 
   update private.events set status = 'drawn', drawn_at = now() where id = e.id;
@@ -391,7 +475,8 @@ begin
     'login(text,text)', 'get_event(text)', 'join_event(text,text,text)',
     'get_me(text)', 'update_me(text,text,text)', 'leave_event(text)',
     'get_admin(text)', 'update_event(text,text,text,integer,integer,date)',
-    'remove_participant(text,uuid)', 'start_draw(text)', 'delete_event(text)'
+    'remove_participant(text,uuid)', 'start_draw(text)', 'delete_event(text)',
+    'add_exclusion(text,uuid,uuid,boolean)', 'remove_exclusion(text,uuid,uuid,boolean)'
   ] loop
     execute format('revoke all on function public.%s from public', f);
     execute format('grant execute on function public.%s to anon, authenticated', f);

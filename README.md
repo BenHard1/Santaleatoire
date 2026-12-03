@@ -6,6 +6,7 @@ Le Secret Santa où **même l'orga ne sait pas qui a tiré qui**.
 - Lien d'invitation à coller dans le groupe
 - Inscription et connexion avec juste **mail + pseudo** (pas de mot de passe, pas de mail envoyé)
 - Budget min/max, date, petit mot de l'orga, liste d'idées de chaque participant
+- Exclusions : l'orga peut empêcher que X tombe sur Y (couples, colocs…), dans un sens ou dans les deux
 - L'orga lance le tirage quand il veut (3 participants minimum)
 - Chacun découvre sa cible dans son espace (masquée jusqu'au clic)
 

@@ -418,6 +418,35 @@
     const joinUrl = baseUrl() + '#/join/' + ev.code;
     const adminIsIn = ev.participants.some((p) => p.email === ev.admin_email);
     const myLink = savedLinks().find((l) => l.type === 'me' && l.name === ev.name);
+    const byId = Object.fromEntries(ev.participants.map((p) => [p.id, p]));
+    const exSet = new Set(ev.exclusions.map((x) => x.giver_id + '>' + x.receiver_id));
+    const seen = new Set();
+    const exItems = [];
+    for (const x of ev.exclusions) {
+      const k = x.giver_id + '>' + x.receiver_id, rev = x.receiver_id + '>' + x.giver_id;
+      if (seen.has(k) || !byId[x.giver_id] || !byId[x.receiver_id]) continue;
+      const both = exSet.has(rev);
+      seen.add(k); if (both) seen.add(rev);
+      exItems.push({ g: x.giver_id, r: x.receiver_id, both });
+    }
+    const who = (id) => `${animalFor(byId[id].pseudo)} ${esc(byId[id].pseudo)}`;
+    const options = ev.participants.map((p) => `<option value="${esc(p.id)}">${esc(p.pseudo)}</option>`).join('');
+    const exclBlock = (open || exItems.length) ? `<div class="card">
+        <h3>Exclusions ${exItems.length ? `(${exItems.length})` : ''}</h3>
+        <p class="hint">Pour que deux personnes ne tombent pas l'une sur l'autre : un couple, des colocs, deux frères…</p>
+        ${exItems.length ? `<div class="excl-list">${exItems.map((x) => `<div class="excl">
+            <span>${who(x.g)} <b class="arrow" title="${x.both ? 'dans les deux sens' : 'dans un seul sens'}">${x.both ? '⇄' : '→'}</b> ${who(x.r)}</span>
+            ${open ? `<button class="btn small white" data-unex="${esc(x.g)}|${esc(x.r)}|${x.both ? 1 : 0}" title="Supprimer">✕</button>` : ''}
+          </div>`).join('')}</div>` : ''}
+        ${open ? (n >= 2 ? `<form id="excl-form" class="excl-form">
+            <div class="row">
+              <div class="field"><label for="x-g">Cette personne…</label><select id="x-g" name="g">${options}</select></div>
+              <div class="field"><label for="x-r">…ne doit pas tomber sur</label><select id="x-r" name="r">${options}</select></div>
+            </div>
+            <div class="field"><label class="checkbox"><input type="checkbox" name="both" checked> Dans les deux sens (ni l'un ni l'autre)</label></div>
+            <button class="btn yellow" type="submit">Ajouter l'exclusion 🚫</button>
+          </form>` : '<p class="muted small">Il faut au moins 2 participants pour ajouter une exclusion.</p>') : ''}
+      </div>` : '';
 
     const drawBlock = open ? `<div class="card lime">
         <h2>Le grand tirage</h2>
@@ -450,6 +479,7 @@
       </div>
 
       <div>
+        ${exclBlock}
         <form class="card lilac" id="edit-form">
           <h3>Réglages</h3>
           <div class="field"><label for="e-name">Nom</label><input id="e-name" name="name" type="text" maxlength="80" value="${esc(ev.name)}"></div>
@@ -481,6 +511,25 @@
         renderAdmin(token);
       } catch { /* toast */ }
     });
+
+    const exf = document.getElementById('excl-form');
+    if (exf) {
+      if (ev.participants.length > 1) exf.r.selectedIndex = 1;
+      exf.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (exf.g.value === exf.r.value) return toast('Choisis deux personnes différentes 🦆', true);
+        try {
+          await withBusy(exf.querySelector('button'), () => rpc('add_exclusion', { p_admin_token: token, p_giver: exf.g.value, p_receiver: exf.r.value, p_both: exf.both.checked }));
+          toast('Exclusion ajoutée 🚫');
+          renderAdmin(token);
+        } catch { /* toast */ }
+      });
+    }
+    $app.querySelectorAll('[data-unex]').forEach((b) => b.addEventListener('click', async () => {
+      const [g, r, both] = b.dataset.unex.split('|');
+      try { await rpc('remove_exclusion', { p_admin_token: token, p_giver: g, p_receiver: r, p_both: both === '1' }); toast('Exclusion retirée.'); renderAdmin(token); }
+      catch (e) { toast(e.message, true); }
+    }));
 
     $app.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', async () => {
       const ok = await confirmModal({ title: `Retirer ${esc(b.dataset.pseudo)} ?`, body: "Cette personne ne fera plus partie du tirage (elle pourra se réinscrire avec le lien).", okLabel: 'Retirer', okClass: 'danger' });
