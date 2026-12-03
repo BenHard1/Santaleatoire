@@ -419,10 +419,11 @@
     const adminIsIn = ev.participants.some((p) => p.email === ev.admin_email);
     const myLink = savedLinks().find((l) => l.type === 'me' && l.name === ev.name);
     const byId = Object.fromEntries(ev.participants.map((p) => [p.id, p]));
-    const exSet = new Set(ev.exclusions.map((x) => x.giver_id + '>' + x.receiver_id));
+    const exclusions = ev.exclusions || [];
+    const exSet = new Set(exclusions.map((x) => x.giver_id + '>' + x.receiver_id));
     const seen = new Set();
     const exItems = [];
-    for (const x of ev.exclusions) {
+    for (const x of exclusions) {
       const k = x.giver_id + '>' + x.receiver_id, rev = x.receiver_id + '>' + x.giver_id;
       if (seen.has(k) || !byId[x.giver_id] || !byId[x.receiver_id]) continue;
       const both = exSet.has(rev);
@@ -431,7 +432,7 @@
     }
     const who = (id) => `${animalFor(byId[id].pseudo)} ${esc(byId[id].pseudo)}`;
     const options = ev.participants.map((p) => `<option value="${esc(p.id)}">${esc(p.pseudo)}</option>`).join('');
-    const exclBlock = (open || exItems.length) ? `<div class="card">
+    const exclBlock = ('exclusions' in ev) && (open || exItems.length) ? `<div class="card">
         <h3>Exclusions ${exItems.length ? `(${exItems.length})` : ''}</h3>
         <p class="hint">Pour que deux personnes ne tombent pas l'une sur l'autre : un couple, des colocs, deux frères…</p>
         ${exItems.length ? `<div class="excl-list">${exItems.map((x) => `<div class="excl">
@@ -574,9 +575,10 @@
   function route() {
     const [, page, arg] = (location.hash.replace(/^#/, '') || '/').split('/');
     window.scrollTo(0, 0);
-    if (page === 'join' && arg) return renderJoin(decodeURIComponent(arg));
-    if (page === 'me' && arg) return renderMe(decodeURIComponent(arg));
-    if (page === 'admin' && arg) return renderAdmin(decodeURIComponent(arg));
+    const safe = (p) => Promise.resolve(p).catch((e) => { console.error(e); notFound('Le raton laveur a trébuché : ' + e.message); });
+    if (page === 'join' && arg) return safe(renderJoin(decodeURIComponent(arg)));
+    if (page === 'me' && arg) return safe(renderMe(decodeURIComponent(arg)));
+    if (page === 'admin' && arg) return safe(renderAdmin(decodeURIComponent(arg)));
     if (page === 'connexion' || page === 'retrouver') return renderLogin();
     if (location.hash === '#create') return; // ancre interne
     return renderHome();
